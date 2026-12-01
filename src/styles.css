@@ -103,6 +103,46 @@ body {
 #highlight .p2 { color: #f0872b; }
 #highlight .p3 { color: #ef4444; }
 #highlight .p1 a, #highlight .p2 a, #highlight .p3 a { color: inherit; }
+/* 検索ヒット。文字幅が変わらないよう背景色だけ（padding / border 禁止） */
+#highlight mark {
+  color: inherit;
+  background: rgba(250, 204, 21, 0.35);
+  border-radius: 2px;
+}
+#highlight mark.current { background: rgba(249, 115, 22, 0.6); }
+
+/* ---- 検索バー ---- */
+#search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 10px 8px;
+  padding: 2px 2px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+#search[hidden] { display: none; }
+#search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+#search-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+#search-count.none { color: #ef4444; }
+#search .icon-btn { width: 24px; height: 24px; font-size: 14px; }
 
 /* ---- 今やる 帯 ---- */
 #focus {
