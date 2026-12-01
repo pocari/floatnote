@@ -108,19 +108,33 @@ function escapeHtml(t: string) {
 const TASK_RE = /^(\s*[-*]\s+)(!+)(\s*)(.*)$/;
 const HEAD_RE = /^#+\s+(.*\S)\s*$/;
 
-function linkify(line: string): string {
-  let html = "";
-  let last = 0;
+type Range = { start: number; end: number };
+
+// 行内の URL と検索ヒットを重ねて描く。両者の境界で区切った区間ごとに <a> / <mark> を付ける
+function renderLine(line: string, marks: (Range & { current: boolean })[]): string {
+  const links: (Range & { url: string })[] = [];
   for (const m of line.matchAll(URL_RE)) {
     let url = m[0];
     const trail = TRAILING.exec(url);
     if (trail) url = url.slice(0, -trail[0].length);
-    const start = m.index!;
-    html += escapeHtml(line.slice(last, start));
-    html += `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`;
-    last = start + url.length;
+    links.push({ start: m.index!, end: m.index! + url.length, url });
   }
-  return html + escapeHtml(line.slice(last));
+  if (links.length === 0 && marks.length === 0) return escapeHtml(line);
+
+  const cuts = new Set([0, line.length]);
+  for (const r of [...links, ...marks]) { cuts.add(r.start); cuts.add(r.end); }
+  const points = [...cuts].sort((a, b) => a - b);
+  let html = "";
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i], b = points[i + 1];
+    let seg = escapeHtml(line.slice(a, b));
+    const mark = marks.find((r) => r.start <= a && b <= r.end);
+    if (mark) seg = `<mark${mark.current ? ' class="current"' : ""}>${seg}</mark>`;
+    const link = links.find((r) => r.start <= a && b <= r.end);
+    if (link) seg = `<a href="${escapeHtml(link.url)}">${seg}</a>`;
+    html += seg;
+  }
+  return html;
 }
 
 function priorityClass(n: number) {
@@ -129,15 +143,127 @@ function priorityClass(n: number) {
 
 function renderHighlight(text: string) {
   const lines = text.split("\n");
+  let offset = 0;
+  let mi = 0;
   const out = lines.map((line, i) => {
     const t = TASK_RE.exec(line);
-    const body = linkify(line);
+    // 検索語は改行を含まないので、ヒットは必ず1行に収まる
+    const marks: (Range & { current: boolean })[] = [];
+    const lineEnd = offset + line.length;
+    while (mi < matches.length && matches[mi].start < lineEnd) {
+      const m = matches[mi];
+      marks.push({ start: m.start - offset, end: m.end - offset, current: mi === current });
+      mi++;
+    }
+    offset = lineEnd + 1;
+    const body = renderLine(line, marks);
     const cls = t ? ` class="ln ${priorityClass(t[2].length)}"` : ` class="ln"`;
     return `<span${cls} data-i="${i}">${body}</span>`;
   });
   // 末尾の改行分の高さを textarea と合わせる
   highlight.innerHTML = out.join("\n") + (text.endsWith("\n") ? "\u200b" : "");
 }
+
+// ---------- 検索（大文字小文字無視の部分一致） ----------
+// ヒット箇所は highlight レイヤーの <mark> で描く。テキストは書き換えない
+const searchEl = document.getElementById("search") as HTMLDivElement;
+const searchInput = document.getElementById("search-input") as HTMLInputElement;
+const searchCount = document.getElementById("search-count") as HTMLSpanElement;
+
+let matches: Range[] = [];
+let current = -1;
+
+function escapeRe(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// pickFrom を渡すとその位置以降の最初のヒットを current にする。省略時は current を維持
+function updateMatches(pickFrom?: number) {
+  const q = searchEl.hidden ? "" : searchInput.value;
+  matches = [];
+  if (q) {
+    for (const m of editor.value.matchAll(new RegExp(escapeRe(q), "giu"))) {
+      matches.push({ start: m.index!, end: m.index! + m[0].length });
+    }
+  }
+  if (matches.length === 0) current = -1;
+  else if (pickFrom !== undefined) {
+    const i = matches.findIndex((m) => m.start >= pickFrom);
+    current = i === -1 ? 0 : i;
+  } else current = Math.min(Math.max(current, 0), matches.length - 1);
+  searchCount.textContent = q ? `${current + 1}/${matches.length}` : "";
+  searchCount.classList.toggle("none", !!q && matches.length === 0);
+}
+
+function revealCurrent() {
+  const el = highlight.querySelector<HTMLElement>("mark.current");
+  if (!el) return;
+  const top = el.offsetTop;
+  if (top < editor.scrollTop || top + el.offsetHeight > editor.scrollTop + editor.clientHeight) {
+    editor.scrollTop = Math.max(0, top - editor.clientHeight / 3);
+  }
+}
+
+function refreshSearch(pickFrom?: number) {
+  updateMatches(pickFrom);
+  renderHighlight(editor.value);
+  revealCurrent();
+}
+
+function stepSearch(delta: number) {
+  if (matches.length === 0) return;
+  current = (current + delta + matches.length) % matches.length;
+  refreshSearch();
+  if (document.activeElement === editor) {
+    const m = matches[current];
+    editor.setSelectionRange(m.start, m.end);
+  }
+}
+
+function openSearch() {
+  const { selectionStart: s, selectionEnd: e, value } = editor;
+  const sel = value.slice(s, e);
+  if (sel && !sel.includes("\n")) searchInput.value = sel;
+  searchEl.hidden = false;
+  searchInput.focus();
+  searchInput.select();
+  refreshSearch(s);
+}
+
+function closeSearch() {
+  const m = matches[current];
+  searchEl.hidden = true;
+  refreshSearch();
+  editor.focus();
+  if (m) editor.setSelectionRange(m.start, m.end);
+}
+
+searchInput.addEventListener("input", () => refreshSearch(editor.selectionStart));
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  e.preventDefault();
+  stepSearch(e.shiftKey ? -1 : 1);
+});
+document.getElementById("search-prev")!.addEventListener("click", () => stepSearch(-1));
+document.getElementById("search-next")!.addEventListener("click", () => stepSearch(1));
+document.getElementById("search-close")!.addEventListener("click", closeSearch);
+
+// ⌘F で開く、⌘G / ⇧⌘G で次 / 前、Esc で閉じる
+window.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  const cmd = e.metaKey && !e.ctrlKey && !e.altKey;
+  const key = e.key.toLowerCase();
+  if (cmd && !e.shiftKey && key === "f") {
+    e.preventDefault();
+    openSearch();
+  } else if (cmd && key === "g" && !searchEl.hidden) {
+    e.preventDefault();
+    stepSearch(e.shiftKey ? -1 : 1);
+  } else if (e.key === "Escape" && !searchEl.hidden) {
+    e.preventDefault();
+    closeSearch();
+  }
+});
 
 // ---------- 今やる（優先タスク抽出） ----------
 const focusEl = document.getElementById("focus") as HTMLElement;
@@ -215,6 +341,7 @@ renderFocus(initial);
 
 editor.addEventListener("input", () => {
   latest = editor.value;
+  updateMatches();
   renderHighlight(latest);
   renderFocus(latest);
   dirty = true;
@@ -272,7 +399,8 @@ function focusEditor() {
   editor.focus();
 }
 window.addEventListener("focus", () => {
-  if (document.activeElement?.tagName !== "BUTTON") focusEditor();
+  const tag = document.activeElement?.tagName;
+  if (tag !== "BUTTON" && tag !== "INPUT") focusEditor();
 });
 editor.setSelectionRange(editor.value.length, editor.value.length);
 focusEditor();

@@ -19,6 +19,13 @@
     <section id="focus" hidden>
       <ul id="focus-list"></ul>
     </section>
+    <div id="search" hidden>
+      <input id="search-input" type="text" placeholder="検索" spellcheck="false" autocomplete="off" />
+      <span id="search-count"></span>
+      <button id="search-prev" class="icon-btn" title="前へ (⇧Enter / ⇧⌘G)">↑</button>
+      <button id="search-next" class="icon-btn" title="次へ (Enter / ⌘G)">↓</button>
+      <button id="search-close" class="icon-btn" title="閉じる (Esc)">×</button>
+    </div>
     <div id="editor-wrap">
       <div id="highlight" aria-hidden="true"></div>
       <textarea id="editor" placeholder="メモを書く…" spellcheck="false"></textarea>
